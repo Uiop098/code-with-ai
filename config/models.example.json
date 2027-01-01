@@ -1,0 +1,43 @@
+{
+  "models": [
+    {
+      "id": "nvidia-nemotron",
+      "name": "NVIDIA Nemotron",
+      "provider": "nvidia",
+      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "endpoint": "/chat/completions",
+      "protocol": "openai_chat_completions",
+      "auth": {
+        "type": "bearer",
+        "secret_ref": "NVIDIA_API_KEY"
+      },
+      "enabled": false,
+      "capabilities": {
+        "chat": true,
+        "streaming": true,
+        "tool_calling": true
+      },
+      "timeout": 120
+    },
+    {
+      "id": "local-llamacpp",
+      "name": "Local llama.cpp",
+      "provider": "llamacpp",
+      "model": "local-model",
+      "base_url": "http://127.0.0.1:8080/v1",
+      "endpoint": "/chat/completions",
+      "protocol": "openai_chat_completions",
+      "auth": {
+        "type": "none"
+      },
+      "enabled": true,
+      "capabilities": {
+        "chat": true,
+        "streaming": true,
+        "tool_calling": false
+      },
+      "timeout": 120
+    }
+  ]
+}

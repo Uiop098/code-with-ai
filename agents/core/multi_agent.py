@@ -69,6 +69,22 @@ class MultiAgentCoordinator:
         self.bus = MessageBus()
         self.permissions = permissions or PermissionManager(approval_cb=lambda _: True)
         self.contexts: Dict[str, SharedTaskContext] = {}
+        self.role_models: Dict[str, str] = {}
+
+    def assign_model_for_role(self, role: str, model_id: str) -> None:
+        self.role_models[role] = model_id
+
+    def get_model_for_role(self, role: str, default: Optional[str] = None) -> Optional[str]:
+        return self.role_models.get(role, default)
+
+    def consensus(self, proposals: Dict[str, str]) -> Dict[str, Any]:
+        """Compare independent agent proposals and surface agreements/disagreements."""
+        unique = sorted(set(proposals.values()))
+        return {
+            "agreed": len(unique) == 1 and len(proposals) > 0,
+            "proposals": dict(proposals),
+            "disagreements": [] if len(unique) <= 1 else unique,
+        }
 
     def get_context(self, task_id: str) -> SharedTaskContext:
         if task_id not in self.contexts:

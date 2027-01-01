@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional
 
 from agent_memory.core.memory_manager import MemoryManager
 from agents.core.agent_registry import AgentRegistry
@@ -11,6 +12,15 @@ from permission_manager.core.permission_registry import PermissionManager
 from rules_engine.core.rule_engine import RuleEngine
 from update_manager.core.update_checker import UpdateChecker
 from update_manager.core.version_manager import VersionManager
+
+
+@dataclass
+class CommandMeta:
+    name: str
+    description: str
+    usage: str = ""
+    aliases: List[str] = field(default_factory=list)
+    category: str = "general"
 
 
 class CommandRegistry:
@@ -43,7 +53,39 @@ class CommandRegistry:
             "/permissions": self._cmd_permissions,
             "/memory": self._cmd_memory,
             "/commands": self._cmd_commands,
+            "/effort": self._cmd_effort,
+            "/context": self._cmd_context,
+            "/session": self._cmd_session,
         }
+        self.meta: Dict[str, CommandMeta] = {
+            "/help": CommandMeta("/help", "Show available commands or help for a command", "/help [cmd]", ["/?"]),
+            "/version": CommandMeta("/version", "Show application version and Git revision", "/version"),
+            "/update": CommandMeta("/update", "Check for application updates", "/update"),
+            "/config": CommandMeta("/config", "Show active configuration summary", "/config"),
+            "/doctor": CommandMeta("/doctor", "Diagnose environment and repository state", "/doctor"),
+            "/project": CommandMeta("/project", "Show current project path", "/project"),
+            "/agents": CommandMeta("/agents", "List registered agent roles", "/agents"),
+            "/skills": CommandMeta("/skills", "List available agent skills", "/skills"),
+            "/rules": CommandMeta("/rules", "List active rules", "/rules"),
+            "/permissions": CommandMeta("/permissions", "Manage or inspect permissions", "/permissions [grant|revoke]"),
+            "/memory": CommandMeta("/memory", "Inspect or search project memory", "/memory [search <q>]"),
+            "/commands": CommandMeta("/commands", "List built-in and custom commands", "/commands"),
+            "/effort": CommandMeta("/effort", "Show or set reasoning effort", "/effort [low|medium|high|extra-high|show]"),
+            "/context": CommandMeta("/context", "Show or set model context window", "/context [show|set <tokens>|usage]"),
+            "/session": CommandMeta("/session", "Manage persistent terminal sessions", "/session [list|latest]"),
+        }
+        self.current_effort: str = "medium"
+        self.context_window: int = 32768
+
+    def suggest(self, prefix: str) -> List[CommandMeta]:
+        """Return inert command suggestions matching prefix or substring (never executes)."""
+        p = prefix.strip().lower()
+        if not p.startswith("/"):
+            return []
+        exact_prefix = [m for k, m in sorted(self.meta.items()) if k.startswith(p) or any(a.startswith(p) for a in m.aliases)]
+        if exact_prefix:
+            return exact_prefix
+        return [m for k, m in sorted(self.meta.items()) if p.lstrip("/") in k]
 
     def execute(self, raw_input: str) -> str:
         parts = raw_input.strip().split()
@@ -59,7 +101,13 @@ class CommandRegistry:
             return f"Custom command '{custom_cmd.name}': {custom_cmd.description}"
         return f"Unknown command '{cmd}'. Type /help for available commands."
 
-    def _cmd_help(self, _: List[str]) -> str:
+    def _cmd_help(self, args: List[str]) -> str:
+        if args:
+            target = args[0] if args[0].startswith("/") else f"/{args[0]}"
+            m = self.meta.get(target)
+            if m:
+                return f"{m.name} — {m.description} | Usage: {m.usage}"
+            return f"No help found for '{target}'."
         return "Available commands: " + ", ".join(sorted(self._handlers.keys()))
 
     def _cmd_version(self, _: List[str]) -> str:
@@ -107,3 +155,30 @@ class CommandRegistry:
 
     def _cmd_project(self, _: List[str]) -> str:
         return f"Project: {self.root_dir}"
+
+    def _cmd_effort(self, args: List[str]) -> str:
+        valid = ("low", "medium", "high", "extra-high")
+        if not args or args[0] == "show":
+            return f"Current reasoning effort: {self.current_effort} (supported: {', '.join(valid)})"
+        lvl = args[0].lower()
+        if lvl not in valid:
+            return f"Invalid effort '{lvl}'. Choose from: {', '.join(valid)}"
+        self.current_effort = lvl
+        return f"Reasoning effort set to: {self.current_effort}"
+
+    def _cmd_context(self, args: List[str]) -> str:
+        if not args or args[0] in ("show", "usage"):
+            return f"Configured context: {self.context_window} tokens"
+        if args[0] == "set" and len(args) >= 2 and args[1].isdigit():
+            self.context_window = int(args[1])
+            return f"Context window set to: {self.context_window} tokens"
+        return "Usage: /context [show|set <tokens>|usage]"
+
+    def _cmd_session(self, args: List[str]) -> str:
+        from session_manager import SessionManager
+        sm = SessionManager()
+        if args and args[0] == "list":
+            sessions = sm.list_sessions()
+            return f"Saved sessions: {len(sessions)}"
+        latest = sm.latest()
+        return f"Latest session: {latest.session_id}" if latest else "No saved sessions."

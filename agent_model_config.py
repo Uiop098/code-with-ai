@@ -86,3 +86,23 @@ class ModelConfigManager:
             provider_type=ptype,
             timeout=int(entry.get("timeout", 120)),
         )
+
+    def get_reasoning_config(self, model_id: str) -> Dict[str, Any]:
+        entry = self.get_model(model_id) or {}
+        defaults = {
+            "enabled": False,
+            "default_effort": "medium",
+            "supported_efforts": ["low", "medium", "high", "extra_high"],
+        }
+        return {**defaults, **entry.get("reasoning", {})}
+
+    def get_context_config(self, model_id: str) -> Dict[str, Any]:
+        entry = self.get_model(model_id) or {}
+        defaults = {
+            "window_size": 32768,
+            "max_output_tokens": 4096,
+            "reserved_tokens": 2048,
+            "warning_threshold": 0.80,
+            "metadata_source": "default",
+        }
+        return {**defaults, **entry.get("context", {})}

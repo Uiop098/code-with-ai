@@ -10,6 +10,33 @@ from typing import Any, Callable, Dict, Iterator, List, Optional
 
 
 @dataclass
+class ModelCapabilities:
+    model: str
+    context_window: int = 8192
+    max_output_tokens: int = 2048
+    native_tool_calling: bool = False
+    json_reliability: str = "medium"  # low | medium | high
+    streaming_support: bool = True
+
+
+def parse_constrained_action(raw_text: str) -> Optional[Dict[str, Any]]:
+    """Extract and validate a constrained JSON action from a text-only model response."""
+    start = raw_text.find("{")
+    end = raw_text.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        return None
+    try:
+        data = json.loads(raw_text[start : end + 1])
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict) or "action" not in data:
+        return None
+    if not isinstance(data.get("arguments", {}), dict):
+        return None
+    return data
+
+
+@dataclass
 class ProviderConfig:
     name: str
     base_url: str

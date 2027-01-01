@@ -3941,6 +3941,10 @@ def dispatch_command(user_input: str, session: dict, prompts: dict, via_telegram
         return None
 
     # ── Autonomous Agent commands ─────────────────────────────────────────
+    if lower in ("/version", "/update", "/doctor", "/agents", "/skills", "/rules", "/permissions", "/commands"):
+        from command_system.core.command_registry import CommandRegistry
+        print(info(CommandRegistry(os.getcwd()).execute(user_input)))
+        return None
     if lower.startswith("/agent") or lower in ("/rollback", "/test", "/index", "/map") or lower.startswith("/symbols") or lower.startswith("/memory"):
         from agent_index import ProjectIndex
         from agent_tools import SafeToolbox

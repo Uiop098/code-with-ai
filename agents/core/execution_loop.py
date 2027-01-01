@@ -62,10 +62,16 @@ class HarnessExecutionLoop:
             },
         ]
 
+        seen_actions: set[str] = set()
         for _ in range(self.limits.max_iterations):
             if task.tool_calls >= self.limits.max_tool_calls:
                 break
-            raw = self.providers.chat(messages)
+            try:
+                raw = self.providers.chat(messages)
+            except KeyboardInterrupt:
+                task.status = "cancelled"
+                self.tasks.save(task)
+                return False, task, CompletionReport(False, "Task cancelled by user (Ctrl+C)")
             action_obj = parse_constrained_action(raw)
             if not action_obj or action_obj["action"] not in ALLOWED_ACTIONS:
                 task.retries += 1
@@ -88,6 +94,16 @@ class HarnessExecutionLoop:
                 return False, task, CompletionReport(False, f"Permission denied for {perm_cat}")
 
             _ = self.rules.active_rules()
+            sig = f"{act}:{sorted(args.items())}"
+            if act in ("read_file", "run_tests") and sig in seen_actions:
+                task.retries += 1
+                if task.retries > self.limits.max_retries:
+                    task.status = "failed"
+                    self.tasks.save(task)
+                    return False, task, CompletionReport(False, "Repeated duplicate action loop detected")
+                messages.append({"role": "user", "content": "Duplicate action detected; choose a different next step or finish."})
+                continue
+            seen_actions.add(sig)
             task.tool_calls += 1
             try:
                 if act == "read_file":

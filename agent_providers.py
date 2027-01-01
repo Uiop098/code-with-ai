@@ -79,6 +79,30 @@ class ProviderManager:
             raise ProviderError("No active provider")
         self.active_provider.model = model
 
+    def test_connection(self, provider: Optional[ProviderConfig] = None) -> Dict[str, Any]:
+        """Check connectivity and available models for a provider without downloading anything."""
+        target = provider or self.active_provider
+        if not target:
+            return {"ok": False, "error": "No provider configured", "models": []}
+        try:
+            models = self.discover_local_models(target.base_url, provider_type=target.provider_type)
+            return {"ok": True, "provider": target.name, "models": models}
+        except Exception as exc:
+            return {"ok": False, "provider": target.name, "error": str(exc), "models": []}
+
+    def select_default_model(self, provider: Optional[ProviderConfig] = None) -> Optional[str]:
+        """Automatically select the first available model if none is set."""
+        target = provider or self.active_provider
+        if not target:
+            return None
+        if target.model:
+            return target.model
+        models = self.discover_local_models(target.base_url, provider_type=target.provider_type)
+        if models:
+            target.model = models[0]
+            return target.model
+        return None
+
     def discover_local_models(self, base_url: str, provider_type: str = "ollama") -> List[str]:
         """Discover locally available models from Ollama or OpenAI-compatible /v1/models."""
         url = base_url.rstrip("/")

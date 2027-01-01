@@ -142,8 +142,18 @@ class CommandRegistry:
         custom_names = sorted(self.custom.commands.keys())
         return f"Built-in: {len(self._handlers)} | Custom: {custom_names}"
 
-    def _cmd_update(self, _: List[str]) -> str:
-        res = self.updates.check()
+    def _cmd_update(self, args: List[str]) -> str:
+        sub = args[0].lower() if args else "status"
+        if sub == "help":
+            return "Usage: /update [check|status|notes|now|skip|help]"
+        res = self.updates.check(force=(sub == "check"))
+        if sub == "notes":
+            return f"Release notes ({res.latest_version}):\n{res.release_notes or 'No release notes.'}"
+        if sub == "skip" and res.latest_version:
+            self.updates.skip_version(res.latest_version)
+            return f"Skipped version {res.latest_version}."
+        if sub == "now":
+            return f"Update to {res.latest_version} requires confirmation via UpdateInstaller or ./scripts/update.sh."
         return f"Update status: {res.status} (current={res.current_version}, latest={res.latest_version})"
 
     def _cmd_config(self, _: List[str]) -> str:

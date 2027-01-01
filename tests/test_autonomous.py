@@ -53,3 +53,24 @@ def test_verification_rejects_missing_tests():
     res = v.verify_tests(CommandResult(command=["pytest"], cwd=".", returncode=5, stdout="", stderr=""))
     assert res.passed is False
     assert "No tests" in res.reason
+
+
+def test_failure_classification_and_rollback(tmp_path):
+    bad_plan = json.dumps({
+        "steps": [
+            {
+                "description": "Write broken test",
+                "action": "write_file",
+                "params": {"path": "test_broken.py", "content": "def test_fail():\n    assert False\n"},
+            }
+        ]
+    })
+    pm = MockProviderManager([bad_plan])
+    agent = CodingAgent(str(tmp_path), pm)
+    engine = AutonomousEngine(agent)
+    assert engine.classify_failure("SyntaxError: invalid syntax") == "syntax_error"
+    assert engine.classify_failure("ModuleNotFoundError: No module named 'x'") == "import_error"
+    passed, state, ver = engine.run("Write broken test")
+    assert passed is False
+    assert state.status == "failed"
+    assert not (tmp_path / "test_broken.py").exists()

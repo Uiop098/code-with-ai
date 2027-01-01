@@ -166,6 +166,49 @@ class ProjectIndex:
                     results.append({"file": rel, **sym})
         return results
 
+    def reverse_dependencies(self) -> Dict[str, List[str]]:
+        """Return mapping of file -> list of files that depend on it."""
+        rev: Dict[str, List[str]] = {rel: [] for rel in self.data.get("files", {})}
+        for rel, deps in self.data.get("dependencies", {}).items():
+            for dep in deps:
+                rev.setdefault(dep, []).append(rel)
+        return {k: sorted(set(v)) for k, v in rev.items()}
+
+    def semantic_search(self, query: str, top_k: int = 10) -> List[Dict]:
+        """Rank indexed files by token overlap across path, symbols, and imports."""
+        tokens = [t for t in re.split(r"[^a-zA-Z0-9_]+", query.lower()) if t]
+        if not tokens:
+            return []
+        scored: List[Dict] = []
+        for rel, info in self.data.get("files", {}).items():
+            haystack = " ".join(
+                [rel.lower()]
+                + [s["name"].lower() for s in info.get("symbols", [])]
+                + [imp.lower() for imp in info.get("imports", [])]
+            )
+            score = sum(haystack.count(tok) for tok in tokens)
+            if score > 0:
+                scored.append({"file": rel, "score": score, "symbols": info.get("symbols", [])})
+        scored.sort(key=lambda x: (-x["score"], x["file"]))
+        return scored[:top_k]
+
+    def retrieve_context(self, query: str, max_files: int = 5) -> List[str]:
+        """Retrieve top relevant files and their direct dependents."""
+        hits = self.semantic_search(query, top_k=max_files)
+        rev = self.reverse_dependencies()
+        selected: List[str] = []
+        for h in hits:
+            if h["file"] not in selected:
+                selected.append(h["file"])
+            for dep in rev.get(h["file"], []):
+                if dep not in selected and len(selected) < max_files * 2:
+                    selected.append(dep)
+        return selected[:max_files]
+
+    def search_memory(self, query: str) -> List[str]:
+        q = query.lower()
+        return [n for n in self.memory.get("notes", []) if q in n.lower()]
+
     def architecture_summary(self) -> str:
         files = self.data.get("files", {})
         total_syms = sum(len(v.get("symbols", [])) for v in files.values())

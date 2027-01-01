@@ -3940,6 +3940,59 @@ def dispatch_command(user_input: str, session: dict, prompts: dict, via_telegram
         handle_ai_git(user_input)
         return None
 
+    # ── Autonomous Agent commands ─────────────────────────────────────────
+    if lower.startswith("/agent") or lower in ("/rollback", "/test", "/index", "/map") or lower.startswith("/symbols") or lower.startswith("/memory"):
+        from agent_index import ProjectIndex
+        from agent_tools import SafeToolbox
+        wd = os.getcwd()
+        if lower == "/rollback":
+            try:
+                restored = SafeToolbox(wd).checkpoints.rollback()
+                print(ok(f"Rolled back: {', '.join(restored)}"))
+            except Exception as e:
+                print(err(f"Rollback failed: {e}"))
+            return None
+        if lower == "/test":
+            res = SafeToolbox(wd).run_tests()
+            print(res.stdout)
+            if res.stderr:
+                print(warn(res.stderr))
+            print(ok("Tests passed.") if res.returncode == 0 else err(f"Tests failed (exit {res.returncode})."))
+            return None
+        if lower == "/index":
+            diff = ProjectIndex(wd).update()
+            print(ok(f"Index updated: +{len(diff['added'])} ~{len(diff['modified'])} -{len(diff['deleted'])}"))
+            return None
+        if lower == "/map":
+            idx = ProjectIndex(wd)
+            idx.update()
+            print(info(idx.architecture_summary()))
+            return None
+        if lower.startswith("/symbols"):
+            q = user_input[len("/symbols"):].strip()
+            idx = ProjectIndex(wd)
+            idx.update()
+            hits = idx.search_symbols(q)
+            for h in hits[:30]:
+                print(f"  {h['file']}:{h['line']} [{h['type']}] {h['name']}")
+            if not hits:
+                print(dim("No matching symbols."))
+            return None
+        if lower == "/memory clear":
+            ProjectIndex(wd).clear_memory()
+            print(ok("Project memory cleared."))
+            return None
+        if lower == "/memory":
+            notes = ProjectIndex(wd).memory.get("notes", [])
+            for i, n in enumerate(notes, 1):
+                print(f"  {i}. {n}")
+            if not notes:
+                print(dim("No project memory notes."))
+            return None
+        if lower.startswith("/agent"):
+            print(info("Use CodingAgent / AutonomousEngine with a configured provider to run /agent tasks."))
+            return None
+
     if lower == "/help":
         print_help(prompts); return None
 

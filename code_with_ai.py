@@ -637,8 +637,73 @@ PROVIDERS = {
         "key_url": "dashboard.cohere.com/api-keys",
         "models": ["command-r-08-2024", "command-r-plus-08-2024"],
     },
+    "nvidia": {
+        "name": "NVIDIA Nemotron", "type": "openai",
+        "endpoint": "https://integrate.api.nvidia.com/v1/chat/completions",
+        "default_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "env_var": "NVIDIA_API_KEY",
+        "key_url": "build.nvidia.com",
+        "models": [
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+            "nvidia/nemotron-3.5-bolt-e4b",
+            "nvidia/nemotron-3-ultra-550b-a55b",
+        ],
+    },
+    "ollama": {
+        "name": "Ollama (Local)", "type": "openai",
+        "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+        "default_model": "qwen2.5-coder",
+        "env_var": "OLLAMA_API_KEY",
+        "key_url": "http://127.0.0.1:11434",
+        "models": ["qwen2.5-coder", "llama3.2"],
+        "free": True,
+    },
+    "llamacpp": {
+        "name": "llama.cpp (Local)", "type": "openai",
+        "endpoint": "http://127.0.0.1:8080/v1/chat/completions",
+        "default_model": "local-model",
+        "env_var": "LLAMACPP_API_KEY",
+        "key_url": "http://127.0.0.1:8080",
+        "models": ["local-model"],
+        "free": True,
+    },
 }
-PROVIDER_ORDER = ["anthropic", "groq", "gemini", "openai", "openrouter", "together", "mistral", "cohere", "custom", "pollinations", "huggingface", "githubmodels", "cerebras", "sambanova", "hyperbolic", "novita", "chutes"]
+PROVIDER_ORDER = ["nvidia", "anthropic", "groq", "gemini", "openai", "openrouter", "together", "mistral", "cohere", "ollama", "llamacpp", "custom", "pollinations", "huggingface", "githubmodels", "cerebras", "sambanova", "hyperbolic", "novita", "chutes"]
+
+def sync_models_from_config(root_dir: str = "."):
+    """Merge models from config/models.json into PROVIDERS without overwriting existing keys."""
+    try:
+        from agent_model_config import ModelConfigManager
+        mcm = ModelConfigManager(root_dir)
+        for m in mcm.models:
+            pid = m.get("id")
+            if not pid:
+                continue
+            base = m["base_url"].rstrip("/")
+            ep = m.get("endpoint", "/chat/completions")
+            full_ep = base + (ep if ep.startswith("/") else "/" + ep)
+            if pid == "nvidia-nemotron":
+                PROVIDERS["nvidia"]["endpoint"] = full_ep
+                PROVIDERS["nvidia"]["default_model"] = m["model"]
+                if m["model"] not in PROVIDERS["nvidia"]["models"]:
+                    PROVIDERS["nvidia"]["models"].insert(0, m["model"])
+                continue
+            if pid not in PROVIDERS:
+                PROVIDERS[pid] = {
+                    "name": m.get("name", pid),
+                    "type": "openai",
+                    "endpoint": full_ep,
+                    "default_model": m["model"],
+                    "env_var": m.get("auth", {}).get("secret_ref", ""),
+                    "key_url": m["base_url"],
+                    "models": [m["model"]],
+                    "free": m.get("auth", {}).get("type", "none") == "none",
+                }
+                if pid not in PROVIDER_ORDER:
+                    PROVIDER_ORDER.append(pid)
+    except Exception:
+        pass
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # Saved prompts
@@ -3351,12 +3416,22 @@ def handle_ai_key(session: dict):
 
 def handle_ai_status(session: dict):
     """Print current session settings."""
-    prov = session["provider"]
+    prov = session["provider"] or {"name": "No Provider"}
     print(f"\n{header_bar(' Session Status ', BBLUE)}")
     print(f"  {label('Provider')}  {prov['name']}")
-    print(f"  {label('Model   ')}  {session['model']}")
-    key_preview = session['api_key'][:8] + "…" if session['api_key'] else c(BRED,'(none)')
+    print(f"  {label('Model   ')}  {session['model'] or 'No Model'}")
+    raw_key = session.get("api_key") or ""
+    if raw_key and raw_key != "anonymous":
+        key_preview = f"configured ({'*' * 4}...{raw_key[-4:]})" if len(raw_key) > 4 else "configured (****)"
+    elif raw_key == "anonymous":
+        key_preview = ok("not required (local/free)")
+    else:
+        key_preview = c(BRED, "(none)")
     print(f"  {label('API Key ')}  {key_preview}")
+    if session.get("session_id"):
+        print(f"  {label('Session ')}  {session['session_id']}")
+    print(f"  {label('Effort  ')}  {session.get('reasoning_effort', 'medium')}")
+    print(f"  {label('Context ')}  {session.get('context_window', 32768)} tokens")
     print(f"  {label('AI→Term ')}  {'on' if ai_on_terminal else 'off'}  {dim('(ai-terminal toggle)')}")
     print(f"  {label('Attached')}  {len(attached_files)} file(s)")
     print(f"  {label('History ')}  {len(session['history'])} message(s)")
@@ -3365,6 +3440,20 @@ def handle_ai_status(session: dict):
     else:
         print(f"  {label('Pygments')}  {warn('not installed')} (pip install pygments)")
     print()
+
+def handle_ai_models_screen(session: dict, root_dir: str = "."):
+    """Display unified Model & Provider Management screen including NVIDIA Nemotron and local models."""
+    sync_models_from_config(root_dir)
+    print(f"\n{header_bar(' Models & Providers ', BBLUE)}")
+    active_pk = session.get("provider_key")
+    for idx, pk in enumerate(PROVIDER_ORDER, 1):
+        p = PROVIDERS[pk]
+        env_var = p.get("env_var", "")
+        has_key = p.get("free") or bool(os.environ.get(env_var, "")) or (pk == active_pk and bool(session.get("api_key")))
+        key_badge = ok("[ready]") if has_key else warn(f"[needs {env_var}]")
+        active_mark = c(BGREEN, " *ACTIVE*") if pk == active_pk else ""
+        print(f"  {c(BCYAN, str(idx).rjust(2))}. {c(BWHITE, p['name']):<28} {dim(p['default_model']):<42} {key_badge}{active_mark}")
+    print(dim("\n  Use /provider to switch provider, /model to switch model, /key to set API key.\n"))
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # SAVED PROMPTS
@@ -3940,10 +4029,24 @@ def dispatch_command(user_input: str, session: dict, prompts: dict, via_telegram
         handle_ai_git(user_input)
         return None
 
-    # ── Autonomous Agent commands ─────────────────────────────────────────
-    if lower in ("/version", "/update", "/doctor", "/agents", "/skills", "/rules", "/permissions", "/commands"):
+    # ── Autonomous Agent & Management commands ─────────────────────────────
+    _cmd_head = lower.split()[0] if lower else ""
+    if _cmd_head in ("/version", "/update", "/doctor", "/agents", "/skills", "/rules", "/permissions", "/commands", "/effort", "/context", "/session", "/config", "/project"):
         from command_system.core.command_registry import CommandRegistry
-        print(info(CommandRegistry(os.getcwd()).execute(user_input)))
+        reg = session.setdefault("_cmd_registry", CommandRegistry(os.getcwd()))
+        out = reg.execute(user_input)
+        session["reasoning_effort"] = reg.current_effort
+        session["context_window"] = reg.context_window
+        print(info(out))
+        return None
+    if _cmd_head == "/models":
+        handle_ai_models_screen(session, os.getcwd())
+        return None
+    if _cmd_head == "/multi-agent":
+        from agents.core.multi_agent import MultiAgentCoordinator
+        coord = session.setdefault("_multi_agent", MultiAgentCoordinator())
+        roles = coord.registry.list_roles()
+        print(info(f"Multi-Agent Coordinator ready (max_workers={coord.max_workers}, roles={', '.join(roles)})"))
         return None
     if lower.startswith("/agent") or lower in ("/rollback", "/test", "/index", "/map") or lower.startswith("/symbols") or lower.startswith("/memory"):
         from agent_index import ProjectIndex
@@ -3994,7 +4097,21 @@ def dispatch_command(user_input: str, session: dict, prompts: dict, via_telegram
                 print(dim("No project memory notes."))
             return None
         if lower.startswith("/agent"):
-            print(info("Use CodingAgent / AutonomousEngine with a configured provider to run /agent tasks."))
+            task_desc = user_input[len("/agent"):].strip()
+            if not task_desc:
+                print(info("Usage: /agent <task description>"))
+                return None
+            if not prov or not mod:
+                print(warn("No active provider/model. Run /provider or /models first."))
+                return None
+            from agent_providers import ProviderConfig, ProviderManager
+            from agents.core.execution_loop import HarnessExecutionLoop
+            ep = prov["endpoint"]
+            base = ep[:-len("/chat/completions")] if ep.endswith("/chat/completions") else ep
+            pm = ProviderManager([ProviderConfig(name=prov["name"], base_url=base, api_key=key or "", model=mod)])
+            loop = HarnessExecutionLoop(wd, pm)
+            passed, mtask, rep = loop.run(f"cli_{int(time.time())}", task_desc)
+            print(ok(f"Agent completed: {rep.reason}") if passed else warn(f"Agent finished ({mtask.status}): {rep.reason}"))
             return None
 
     if lower == "/help":
@@ -4220,6 +4337,8 @@ def ensure_ai_ready(session):
 def main():
     global ai_on_terminal
 
+    sync_models_from_config(os.getcwd())
+
     session = {
         "provider_key": None,
         "provider": None,
@@ -4229,10 +4348,31 @@ def main():
         "last_user_message": "",
         "telegram_token": _parse_cli_telegram_token() or None,
         "ai_enabled": True,
+        "reasoning_effort": "medium",
+        "context_window": 32768,
     }
+
+    try:
+        from session_manager import SessionManager
+        _sm = SessionManager()
+        _sess_obj = _sm.create(os.getcwd())
+        session["session_id"] = _sess_obj.session_id
+        session["_session_mgr"] = _sm
+        session["_session_obj"] = _sess_obj
+    except Exception:
+        pass
 
     prompts = load_prompts()
     print_banner("No Provider", "No Model")
+
+    try:
+        from startup_checks import StartupDiagnostics
+        for _d in StartupDiagnostics(os.getcwd(), offline=True).run():
+            _tag = ok("[OK]") if _d.ok else warn("[!]")
+            print(f"  {_tag} {_d.name}: {dim(_d.detail)}")
+        print()
+    except Exception:
+        pass
 
     startup_mode = choose_startup_mode()
     if startup_mode == "editor":
@@ -4249,6 +4389,7 @@ def main():
     elif startup_mode == "chat":
         ensure_ai_ready(session)
 
+    last_ctrl_c = 0.0
     while True:
         ai_badge = c(BGREEN,"●AI") if session.get("ai_enabled") else c(BRED,"●AI-off")
         term_badge = c(BCYAN," T") if ai_on_terminal else ""
@@ -4271,17 +4412,38 @@ def main():
                 user_input = session['pt_session'].prompt(ANSI(prompt_line)).strip()
             except TypeError:
                 user_input = input(prompt_line).strip()
+            last_ctrl_c = 0.0
                 
             if user_input in ["/", "/ ", "!find"]:
                 user_input = get_path_interactively() or ""
-        except (EOFError, KeyboardInterrupt):
+        except KeyboardInterrupt:
+            now = time.time()
+            if now - last_ctrl_c <= 3.0:
+                print(c(BBLACK,"\n  Goodbye!\n"))
+                break
+            last_ctrl_c = now
+            print(warn("\n  Press Ctrl+C again within 3s to exit.\n"))
+            continue
+        except EOFError:
             print(c(BBLACK,"\n  Goodbye!\n"))
             break
 
         if not user_input:
             continue
 
-        if dispatch_command(user_input, session, prompts, via_telegram=False) == "exit":
+        res = dispatch_command(user_input, session, prompts, via_telegram=False)
+        if session.get("_session_mgr") and session.get("_session_obj"):
+            try:
+                so = session["_session_obj"]
+                so.active_model = session.get("model") or ""
+                so.provider = session.get("provider_key") or ""
+                so.reasoning_effort = session.get("reasoning_effort", "medium")
+                so.context_window = session.get("context_window", 32768)
+                so.conversation = list(session.get("history", []))
+                session["_session_mgr"].save(so)
+            except Exception:
+                pass
+        if res == "exit":
             break
 
 
@@ -4447,6 +4609,15 @@ def _init_commands():
                 desc = m.group(2).strip()
                 if cmd != "(just type)":
                     cmds[cmd] = desc
+    try:
+        from command_system.core.command_registry import CommandRegistry
+        for name, meta in CommandRegistry(os.getcwd()).meta.items():
+            cmds.setdefault(name, meta.description)
+        cmds.setdefault("/models", "List configured providers and models (including NVIDIA Nemotron)")
+        cmds.setdefault("/multi-agent", "Inspect or coordinate specialized multi-agent roles")
+        cmds.setdefault("/agent", "Run autonomous coding agent task")
+    except Exception:
+        pass
     return cmds
 if __name__ == "__main__":
     main()

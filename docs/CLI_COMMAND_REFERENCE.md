@@ -17,3 +17,6 @@
 | `/effort` | Show or set reasoning effort | `/effort [low\|medium\|high\|extra-high\|show]` |
 | `/context` | Show or set model context window | `/context [show\|set <tokens>\|usage]` |
 | `/session` | Manage persistent terminal sessions | `/session [list\|latest]` |
+| `/models` | List configured providers & models (including NVIDIA Nemotron) | `/models` |
+| `/agent` | Execute autonomous coding harness task | `/agent <task>` |
+| `/multi-agent` | Inspect/run multi-agent roles | `/multi-agent` |

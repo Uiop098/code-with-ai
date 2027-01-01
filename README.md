@@ -5,7 +5,10 @@ A complete AI-powered coding IDE for your terminal. Built for Termux and any Pyt
 ## Features
 
 ### AI-Powered Development
-- **Multi-Provider AI Support**: Works with 17 AI providers!
+- **Multi-Provider AI Support**: Works with 20+ AI providers including **NVIDIA Nemotron**, **Ollama (Local)**, **llama.cpp (Local)**, and **Custom Endpoints (`config/models.json`)**!
+  - **NVIDIA Nemotron** (`export NVIDIA_API_KEY="nvapi-..."`, `https://integrate.api.nvidia.com/v1`, model `nvidia/nemotron-3.5-lightning-30b-a3b`)
+  - **Ollama (Local)** (`http://127.0.0.1:11434/v1`)
+  - **llama.cpp (Local)** (`http://127.0.0.1:8080/v1`)
   - Anthropic Claude
   - Groq
   - Google Gemini

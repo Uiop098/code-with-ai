@@ -1390,7 +1390,7 @@ class CodingTUI:
                 if not p:
                     continue
                 env_var = p.get("env_var", "")
-                ready = bool(p.get("free") or os.environ.get(env_var, "") or (pk == active_pk and self.session.get("api_key")))
+                ready = bool(p.get("free") or (env_var and os.environ.get(env_var, "").strip()) or (pk == active_pk and (self.session.get("api_key") or "").strip()))
                 badge = "ready" if ready else f"needs {env_var}"
                 for mname in p.get("models") or [p.get("default_model", "")]:
                     if not mname:
@@ -1477,23 +1477,23 @@ class CodingTUI:
             if pk and self.cwai is not None and pk in self.cwai.PROVIDERS:
                 prov = self.cwai.PROVIDERS[pk]
                 env_var = prov.get("env_var", "")
-                key = os.environ.get(env_var, "") if env_var else ""
+                key = os.environ.get(env_var, "").strip() if env_var else ""
                 if not key and prov.get("free"):
                     key = "anonymous"
                 if not key and self.session.get("provider_key") == pk:
-                    key = self.session.get("api_key", "")
+                    key = (self.session.get("api_key") or "").strip()
                 if not key and hasattr(self.cwai, "get_saved_provider_key"):
                     try:
                         saved, _ = self.cwai.get_saved_provider_key(pk)
                         if saved:
-                            key = self.cwai.decrypt_api_key(saved)
+                            key = (self.cwai.decrypt_api_key(saved) or "").strip()
                     except Exception:
                         pass
                 self.session["provider_key"] = pk
                 self.session["provider"] = prov
                 self.session["model"] = model
-                if key:
-                    self.session["api_key"] = key
+                # Always overwrite api_key so another provider's key is never leaked across switches
+                self.session["api_key"] = key
                 self._save_session_snapshot()
                 note = f"Switched to {prov['name']} / {model}"
                 if not key:
@@ -1663,9 +1663,31 @@ class CodingTUI:
             if head == "/status":
                 self._show_status_card()
                 return
-            if head == "/key" and arg:
-                self.session["api_key"] = arg
-                self.state.add_entry("system", title="API key updated", content=f"Key: {mask_api_key(arg)}")
+            if head in ("/provider", "/model"):
+                if self.cwai is not None and hasattr(self.cwai, "sync_models_from_config"):
+                    try:
+                        self.cwai.sync_models_from_config(self.root_dir)
+                    except Exception:
+                        pass
+                self._open_overlay("models")
+                return
+            if head == "/key":
+                clean_key = arg.strip()
+                if not clean_key:
+                    self.state.add_entry(
+                        "system",
+                        title="Usage",
+                        content="Run /key <api_key> or set the provider env var (e.g. export NVIDIA_API_KEY=...).",
+                    )
+                    return
+                self.session["api_key"] = clean_key
+                pk = self.session.get("provider_key")
+                if pk and self.cwai is not None and hasattr(self.cwai, "save_provider_key"):
+                    try:
+                        self.cwai.save_provider_key(pk, clean_key, self.session.get("model"))
+                    except Exception:
+                        pass
+                self.state.add_entry("system", title="API key updated", content=f"Key: {mask_api_key(clean_key)}")
                 return
             if head == "/agent":
                 if not arg:
@@ -1822,7 +1844,7 @@ class CodingTUI:
     def _exec_agent(self, task_desc: str) -> None:
         prov = self.session.get("provider")
         mod = self.session.get("model")
-        key = self.session.get("api_key") or ""
+        key = (self.session.get("api_key") or "").strip()
         if not prov or not mod:
             self.state.add_entry(
                 "error",

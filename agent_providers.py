@@ -21,6 +21,8 @@ class ModelCapabilities:
 
 def parse_constrained_action(raw_text: str) -> Optional[Dict[str, Any]]:
     """Extract and validate a constrained JSON action from a text-only model response."""
+    if not isinstance(raw_text, str) or not raw_text:
+        return None
     start = raw_text.find("{")
     end = raw_text.rfind("}")
     if start == -1 or end == -1 or end <= start:
@@ -85,7 +87,11 @@ class ProviderManager:
         if not target:
             return {"ok": False, "error": "No provider configured", "models": []}
         try:
-            models = self.discover_local_models(target.base_url, provider_type=target.provider_type)
+            models = self.discover_local_models(
+                target.base_url,
+                provider_type=target.provider_type,
+                api_key=target.api_key,
+            )
             return {"ok": True, "provider": target.name, "models": models}
         except Exception as exc:
             return {"ok": False, "provider": target.name, "error": str(exc), "models": []}
@@ -97,20 +103,33 @@ class ProviderManager:
             return None
         if target.model:
             return target.model
-        models = self.discover_local_models(target.base_url, provider_type=target.provider_type)
+        models = self.discover_local_models(
+            target.base_url,
+            provider_type=target.provider_type,
+            api_key=target.api_key,
+        )
         if models:
             target.model = models[0]
             return target.model
         return None
 
-    def discover_local_models(self, base_url: str, provider_type: str = "ollama") -> List[str]:
-        """Discover locally available models from Ollama or OpenAI-compatible /v1/models."""
+    def discover_local_models(
+        self,
+        base_url: str,
+        provider_type: str = "ollama",
+        api_key: str = "",
+    ) -> List[str]:
+        """Discover available models from Ollama or OpenAI-compatible /v1/models."""
         url = base_url.rstrip("/")
         if provider_type == "ollama":
             endpoint = f"{url}/api/tags"
         else:
             endpoint = f"{url}/v1/models" if not url.endswith("/v1") else f"{url}/models"
-        req = urllib.request.Request(endpoint, method="GET")
+        headers: Dict[str, str] = {"Accept": "application/json"}
+        clean_key = (api_key or "").strip()
+        if clean_key:
+            headers["Authorization"] = f"Bearer {clean_key}"
+        req = urllib.request.Request(endpoint, headers=headers, method="GET")
         try:
             with urllib.request.urlopen(req, timeout=5) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
@@ -129,8 +148,9 @@ class ProviderManager:
             url = f"{base}/chat/completions" if base.endswith("/v1") else f"{base}/v1/chat/completions"
             payload = {"model": provider.model, "messages": messages, "stream": stream}
         headers = {"Content-Type": "application/json", **provider.extra_headers}
-        if provider.api_key:
-            headers["Authorization"] = f"Bearer {provider.api_key}"
+        clean_key = (provider.api_key or "").strip()
+        if clean_key:
+            headers["Authorization"] = f"Bearer {clean_key}"
         return urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
 
     def chat(
@@ -168,11 +188,13 @@ class ProviderManager:
         with urllib.request.urlopen(req, timeout=provider.timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         if provider.provider_type == "ollama":
-            return data.get("message", {}).get("content", "")
+            return data.get("message", {}).get("content") or ""
         choices = data.get("choices", [])
         if not choices:
             raise ProviderError("Empty choices in response")
-        return choices[0].get("message", {}).get("content", "")
+        msg = choices[0].get("message") or {}
+        content = msg.get("content")
+        return content if isinstance(content, str) else ""
 
     def _stream_once(self, provider: ProviderConfig, messages: List[Dict[str, str]]) -> Iterator[str]:
         req = self._build_request(provider, messages, stream=True)
@@ -190,9 +212,10 @@ class ProviderManager:
                 except json.JSONDecodeError:
                     continue
                 if provider.provider_type == "ollama":
-                    tok = data.get("message", {}).get("content", "")
+                    tok = data.get("message", {}).get("content") or ""
                 else:
                     choices = data.get("choices", [])
-                    tok = choices[0].get("delta", {}).get("content", "") if choices else ""
+                    delta = choices[0].get("delta") or {} if choices else {}
+                    tok = delta.get("content") or ""
                 if tok:
                     yield tok

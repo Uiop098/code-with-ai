@@ -789,14 +789,15 @@ def choose_provider_interactive() -> str:
         return PROVIDER_ORDER[int(choice)-1]
     if choice.lower() in PROVIDERS:
         return choice.lower()
-    print(warn("Not recognised, defaulting to Anthropic."))
+    print(warn(f"Not recognised, defaulting to {PROVIDERS[PROVIDER_ORDER[0]]['name']}."))
     return PROVIDER_ORDER[0]
 
 def get_api_key_for(provider: dict, force_prompt: bool = False) -> str:
     if provider.get("free"):
         return "anonymous"
     if not force_prompt:
-        key = os.environ.get(provider["env_var"], "")
+        env_var = provider.get("env_var", "")
+        key = os.environ.get(env_var, "").strip() if env_var else ""
         if key:
             return key
     print(dim(f"  Get a key at: {provider['key_url']}"))
@@ -817,8 +818,9 @@ def discover_new_models(provider_key: str, provider: dict, api_key: str) -> list
         if base.endswith("/chat/completions"):
             base = base[:-len("/chat/completions")]
         models_url = base.rstrip("/") + "/models"
-        headers = {"Authorization": f"Bearer {api_key}"}
-        resp = _requests.get(models_url, headers=headers, timeout=5)
+        clean_key = (api_key or "").strip()
+        headers = {"Authorization": f"Bearer {clean_key}"} if clean_key else {}
+        resp = _requests.get(models_url, headers=headers, timeout=8)
         if resp.status_code == 200:
             data = resp.json()
             items = data.get("data", data) if isinstance(data, dict) else data
@@ -838,6 +840,7 @@ def test_provider_models(provider_key: str, provider: dict, api_key: str, models
     if not models:
         return []
 
+    clean_key = (api_key or "").strip()
     ping_history = [
         {"role": "user", "content": "ping"},
     ]
@@ -849,34 +852,35 @@ def test_provider_models(provider_key: str, provider: dict, api_key: str, models
             if ptype == "anthropic":
                 url = provider["endpoint"]
                 headers = {
-                    "x-api-key": api_key,
+                    "x-api-key": clean_key,
                     "anthropic-version": "2023-06-01",
                     "content-type": "application/json",
                 }
                 body = {"model": model, "max_tokens": 1, "system": "hi",
                         "messages": [{"role": "user", "content": "ping"}]}
             elif ptype == "gemini":
-                url = provider["endpoint"].format(model=model) + f"?key={api_key}"
+                url = provider["endpoint"].format(model=model) + f"?key={clean_key}"
                 headers = {"Content-Type": "application/json"}
                 body = {"contents": [{"role": "user", "parts": [{"text": "ping"}]}],
                         "generationConfig": {"maxOutputTokens": 1}}
             elif ptype == "cohere":
                 url = provider["endpoint"]
                 headers = {"Content-Type": "application/json",
-                           "Authorization": "Bearer " + api_key}
+                           "Authorization": "Bearer " + clean_key}
                 body = {"model": model, "messages": [{"role": "user", "content": "ping"}]}
             elif ptype == "pollinations":
                 # Pollinations is always free/available; skip real test
                 return model
             else:
-                # openai-compatible
+                # openai-compatible (use enough max_tokens for reasoning models like Nemotron)
                 url = provider["endpoint"]
-                headers = {"Content-Type": "application/json",
-                           "Authorization": "Bearer " + api_key}
-                body = {"model": model, "max_tokens": 1,
+                headers = {"Content-Type": "application/json"}
+                if clean_key:
+                    headers["Authorization"] = "Bearer " + clean_key
+                body = {"model": model, "max_tokens": 32,
                         "messages": [{"role": "system", "content": "hi"},
                                      {"role": "user", "content": "ping"}]}
-            resp = _requests.post(url, headers=headers, json=body, timeout=5)
+            resp = _requests.post(url, headers=headers, json=body, timeout=15)
             if resp.status_code == 200:
                 return model
         except Exception:
@@ -956,6 +960,7 @@ def choose_model_interactive(provider_key_or_dict, provider: dict = None, api_ke
 # ═══════════════════════════════════════════════════════════════════════════════
 def build_request(provider: dict, model: str, api_key: str, history: list):
     ptype = provider["type"]
+    clean_key = (api_key or "").strip()
     if ptype == "pollinations":
         url = provider["endpoint"]
         headers = {"Content-Type": "application/json"}
@@ -964,14 +969,14 @@ def build_request(provider: dict, model: str, api_key: str, history: list):
     if ptype == "anthropic":
         url = provider["endpoint"]
         headers = {
-            "x-api-key": api_key,
+            "x-api-key": clean_key,
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
         }
         body = {"model": model, "max_tokens": 4096, "messages": history}
         return url, headers, body
     if ptype == "gemini":
-        url = provider["endpoint"].format(model=model) + f"?key={api_key}"
+        url = provider["endpoint"].format(model=model) + f"?key={clean_key}"
         headers = {"Content-Type": "application/json"}
         body = {
             "contents": [
@@ -985,12 +990,16 @@ def build_request(provider: dict, model: str, api_key: str, history: list):
         return url, headers, body
     if ptype == "cohere":
         url = provider["endpoint"]
-        headers = {"Content-Type": "application/json", "Authorization": "Bearer " + api_key}
+        headers = {"Content-Type": "application/json"}
+        if clean_key:
+            headers["Authorization"] = "Bearer " + clean_key
         body = {"model": model, "messages": history}
         return url, headers, body
     # openai-compatible
     url = provider["endpoint"]
-    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + api_key}
+    headers = {"Content-Type": "application/json"}
+    if clean_key:
+        headers["Authorization"] = "Bearer " + clean_key
     body = {"model": model, "messages": history}
     return url, headers, body
 
@@ -1000,8 +1009,8 @@ def extract_reply(provider: dict, data: dict) -> str:
         if data.get("_pollinations_text"):
             return data["_pollinations_text"]
         try:
-            return data["choices"][0]["message"]["content"]
-        except (KeyError, IndexError):
+            return data["choices"][0]["message"].get("content") or ""
+        except (KeyError, IndexError, AttributeError):
             return ""
     if ptype == "anthropic":
         return "".join(b.get("text","") for b in data.get("content",[]) if b.get("type")=="text")
@@ -1017,8 +1026,15 @@ def extract_reply(provider: dict, data: dict) -> str:
         except (KeyError, IndexError):
             return data.get("text","(empty response)")
     try:
-        return data["choices"][0]["message"]["content"]
-    except (KeyError, IndexError):
+        msg = data["choices"][0].get("message") or {}
+        content = msg.get("content")
+        if isinstance(content, str) and content:
+            return content
+        reasoning = msg.get("reasoning_content")
+        if isinstance(reasoning, str) and reasoning:
+            return reasoning
+        return "(empty response)"
+    except (KeyError, IndexError, AttributeError):
         return "(empty response)"
 
 def send_message(provider, model, api_key, history, text,
@@ -3400,16 +3416,22 @@ def handle_ai_provider(session: dict):
 
 def handle_ai_model(session: dict):
     """Switch model only (same provider + key)."""
-    prov = session["provider"]
+    prov = session.get("provider")
+    if not prov:
+        print(warn("  No active provider. Run /provider first.\n"))
+        return
     pk = session.get("provider_key", "")
-    key = session.get("api_key", "")
+    key = (session.get("api_key") or "").strip()
     mdl = choose_model_interactive(pk, prov, key)
     session["model"] = mdl
     print(ok(f"\n  Model set to {mdl}\n"))
 
 def handle_ai_key(session: dict):
     """Update API key for the current provider."""
-    prov = session["provider"]
+    prov = session.get("provider")
+    if not prov:
+        print(warn("  No active provider. Run /provider first.\n"))
+        return
     key = get_api_key_for(prov, force_prompt=True)
     session["api_key"] = key
     print(ok(f"\n  API key updated for {prov['name']}\n"))
@@ -3420,7 +3442,7 @@ def handle_ai_status(session: dict):
     print(f"\n{header_bar(' Session Status ', BBLUE)}")
     print(f"  {label('Provider')}  {prov['name']}")
     print(f"  {label('Model   ')}  {session['model'] or 'No Model'}")
-    raw_key = session.get("api_key") or ""
+    raw_key = (session.get("api_key") or "").strip()
     if raw_key and raw_key != "anonymous":
         key_preview = f"configured ({'*' * 4}...{raw_key[-4:]})" if len(raw_key) > 4 else "configured (****)"
     elif raw_key == "anonymous":
@@ -3449,7 +3471,7 @@ def handle_ai_models_screen(session: dict, root_dir: str = "."):
     for idx, pk in enumerate(PROVIDER_ORDER, 1):
         p = PROVIDERS[pk]
         env_var = p.get("env_var", "")
-        has_key = p.get("free") or bool(os.environ.get(env_var, "")) or (pk == active_pk and bool(session.get("api_key")))
+        has_key = p.get("free") or bool(os.environ.get(env_var, "").strip()) or (pk == active_pk and bool((session.get("api_key") or "").strip()))
         key_badge = ok("[ready]") if has_key else warn(f"[needs {env_var}]")
         active_mark = c(BGREEN, " *ACTIVE*") if pk == active_pk else ""
         print(f"  {c(BCYAN, str(idx).rjust(2))}. {c(BWHITE, p['name']):<28} {dim(p['default_model']):<42} {key_badge}{active_mark}")
@@ -4126,7 +4148,7 @@ def dispatch_command(user_input: str, session: dict, prompts: dict, via_telegram
             from agents.core.execution_loop import HarnessExecutionLoop
             ep = prov["endpoint"]
             base = ep[:-len("/chat/completions")] if ep.endswith("/chat/completions") else ep
-            pm = ProviderManager([ProviderConfig(name=prov["name"], base_url=base, api_key=key or "", model=mod)])
+            pm = ProviderManager([ProviderConfig(name=prov["name"], base_url=base, api_key=(key or "").strip(), model=mod)])
             loop = HarnessExecutionLoop(wd, pm)
             passed, mtask, rep = loop.run(f"cli_{int(time.time())}", task_desc)
             print(ok(f"Agent completed: {rep.reason}") if passed else warn(f"Agent finished ({mtask.status}): {rep.reason}"))
@@ -4353,29 +4375,43 @@ def ensure_ai_ready(session):
 
 
 def _hydrate_saved_provider(session: dict) -> None:
-    """Non-interactively load last saved provider/model/key if already available."""
+    """Non-interactively load saved or env-configured provider/model/key."""
     if session.get("provider_key") and session.get("model"):
         return
     try:
         cfg = load_config()
         pk = cfg.get("last_provider")
-        if not pk or pk not in PROVIDERS:
+        if pk and pk in PROVIDERS:
+            prov = PROVIDERS[pk]
+            key = ""
+            saved_key, _ = get_saved_provider_key(pk)
+            if saved_key:
+                key = (decrypt_api_key(saved_key) or "").strip()
+            elif prov.get("env_var"):
+                key = os.environ.get(prov["env_var"], "").strip()
+            if not key and prov.get("free"):
+                key = "anonymous"
+            model = get_last_model(pk) or prov.get("default_model", "")
+            session["provider_key"] = pk
+            session["provider"] = prov
+            session["model"] = model
+            if key:
+                session["api_key"] = key
             return
-        prov = PROVIDERS[pk]
-        key = ""
-        saved_key, _ = get_saved_provider_key(pk)
-        if saved_key:
-            key = decrypt_api_key(saved_key)
-        elif prov.get("env_var"):
-            key = os.environ.get(prov["env_var"], "")
-        if not key and prov.get("free"):
-            key = "anonymous"
-        model = get_last_model(pk) or prov.get("default_model", "")
-        session["provider_key"] = pk
-        session["provider"] = prov
-        session["model"] = model
-        if key:
-            session["api_key"] = key
+
+        # Fallback: auto-select first provider with an API key set in env (NVIDIA is first in PROVIDER_ORDER)
+        for cand_pk in PROVIDER_ORDER:
+            prov = PROVIDERS[cand_pk]
+            if prov.get("free"):
+                continue
+            env_var = prov.get("env_var", "")
+            env_key = os.environ.get(env_var, "").strip() if env_var else ""
+            if env_key:
+                session["provider_key"] = cand_pk
+                session["provider"] = prov
+                session["model"] = get_last_model(cand_pk) or prov.get("default_model", "")
+                session["api_key"] = env_key
+                return
     except Exception:
         pass
 

@@ -1,1 +1,3 @@
 __pycache__/
+.code_ai_memory.db
+.pytest_cache/

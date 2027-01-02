@@ -74,7 +74,7 @@ class ModelConfigManager:
             raise KeyError(f"Unknown model id: {model_id}")
         auth = entry.get("auth", {})
         secret_ref = auth.get("secret_ref", "")
-        api_key = os.environ.get(secret_ref, "") if secret_ref else ""
+        api_key = os.environ.get(secret_ref, "").strip() if secret_ref else ""
         if auth.get("type") == "bearer" and not api_key:
             raise ValueError(f"Missing API key environment variable: {secret_ref}")
         ptype = "ollama" if entry.get("provider") == "ollama" else "openai"

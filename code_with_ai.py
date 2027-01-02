@@ -3501,6 +3501,8 @@ HELP_TEXT = """
   {C}/key{R}               Update API key (same provider)
 
 {B}MODE SWITCHES{R}
+  {C}/tui{R}               Launch full-screen coding TUI (Claude Code / Antigravity style)
+  {C}/theme [name]{R}      Switch TUI theme (claude | antigravity | midnight)
   {C}/ai_only{R}                  Drop into a bare AI-only chat (no commands);
                      type '/full' inside it to come back
   {C}/editor <file>{R}       Open the manual in-Termux editor directly
@@ -3658,13 +3660,14 @@ def print_banner(provider_name: str, model: str):
 def choose_startup_mode() -> str:
     """Ask up front how they want to start: jump straight into a file in the
     manual Code Editor, the full Chat-with-AI experience (AI + every ai-*
-    command), or a bare AI-only chat with no file/run/server commands."""
+    command), a bare AI-only chat, or the modern full-screen TUI."""
     print(f"\n{header_bar(' Code With AI ', BBLUE)}")
     print(f"  {c(BCYAN,'1')}. Code Editor   — open a file and start editing directly in Termux")
     print(f"  {c(BCYAN,'2')}. Chat with AI  — full experience: AI chat + files + run + serve (recommended)")
     print(f"  {c(BCYAN,'3')}. AI only       — plain chat with the AI, no file/run/server commands")
-    choice = input("  Choose (1-3, default 2): ").strip()
-    return {"1": "editor", "3": "ai_only"}.get(choice, "chat")
+    print(f"  {c(BCYAN,'4')}. TUI Workspace — full-screen Claude Code / Antigravity style UI ({c(BCYAN,'--tui')})")
+    choice = input("  Choose (1-4, default 2): ").strip()
+    return {"1": "editor", "3": "ai_only", "4": "tui"}.get(choice, "chat")
 
 
 def run_ai_only_chat(session: dict):
@@ -4039,6 +4042,21 @@ def dispatch_command(user_input: str, session: dict, prompts: dict, via_telegram
         session["context_window"] = reg.context_window
         print(info(out))
         return None
+    if _cmd_head == "/tui":
+        res = launch_tui(session, prompts)
+        return "exit" if res == "exit" else None
+    if _cmd_head == "/theme":
+        from tui_app import THEMES
+        tname = user_input[len("/theme"):].strip().lower()
+        if not tname:
+            cur_t = session.get("tui_theme", "claude")
+            print(info(f"TUI theme: {cur_t} (available: {', '.join(THEMES.keys())})"))
+        elif tname in THEMES:
+            session["tui_theme"] = tname
+            print(ok(f"TUI theme set to '{tname}'. Run /tui to open."))
+        else:
+            print(warn(f"Unknown theme '{tname}'. Choose from: {', '.join(THEMES.keys())}"))
+        return None
     if _cmd_head == "/models":
         handle_ai_models_screen(session, os.getcwd())
         return None
@@ -4334,10 +4352,54 @@ def ensure_ai_ready(session):
     print_banner(provider["name"], model)
 
 
+def _hydrate_saved_provider(session: dict) -> None:
+    """Non-interactively load last saved provider/model/key if already available."""
+    if session.get("provider_key") and session.get("model"):
+        return
+    try:
+        cfg = load_config()
+        pk = cfg.get("last_provider")
+        if not pk or pk not in PROVIDERS:
+            return
+        prov = PROVIDERS[pk]
+        key = ""
+        saved_key, _ = get_saved_provider_key(pk)
+        if saved_key:
+            key = decrypt_api_key(saved_key)
+        elif prov.get("env_var"):
+            key = os.environ.get(prov["env_var"], "")
+        if not key and prov.get("free"):
+            key = "anonymous"
+        model = get_last_model(pk) or prov.get("default_model", "")
+        session["provider_key"] = pk
+        session["provider"] = prov
+        session["model"] = model
+        if key:
+            session["api_key"] = key
+    except Exception:
+        pass
+
+
+def launch_tui(session: dict, prompts: dict) -> str:
+    """Launch the full-screen Claude Code / Antigravity style TUI."""
+    from tui_app import run_tui
+    _hydrate_saved_provider(session)
+    return run_tui(
+        session=session,
+        prompts=prompts,
+        cwai_module=sys.modules[__name__],
+        root_dir=os.getcwd(),
+    )
+
+
 def main():
     global ai_on_terminal
 
     sync_models_from_config(os.getcwd())
+
+    argv = sys.argv[1:]
+    force_tui = "--tui" in argv
+    force_classic = "--classic" in argv
 
     session = {
         "provider_key": None,
@@ -4350,6 +4412,7 @@ def main():
         "ai_enabled": True,
         "reasoning_effort": "medium",
         "context_window": 32768,
+        "tui_theme": "claude",
     }
 
     try:
@@ -4363,6 +4426,12 @@ def main():
         pass
 
     prompts = load_prompts()
+
+    if force_tui:
+        res = launch_tui(session, prompts)
+        if res == "exit":
+            return
+
     print_banner("No Provider", "No Model")
 
     try:
@@ -4374,8 +4443,12 @@ def main():
     except Exception:
         pass
 
-    startup_mode = choose_startup_mode()
-    if startup_mode == "editor":
+    startup_mode = "chat" if force_classic else choose_startup_mode()
+    if startup_mode == "tui":
+        res = launch_tui(session, prompts)
+        if res == "exit":
+            return
+    elif startup_mode == "editor":
         farg = input("  File to open (created if it doesn't exist): ").strip()
         if farg:
             handle_view_editor(farg, None, None, None, session["history"], session=session)
@@ -4386,7 +4459,7 @@ def main():
         if result != "full":
             return
         print_banner(session["provider"]["name"], session["model"])
-    elif startup_mode == "chat":
+    elif startup_mode == "chat" and not force_classic:
         ensure_ai_ready(session)
 
     last_ctrl_c = 0.0
@@ -4616,6 +4689,8 @@ def _init_commands():
         cmds.setdefault("/models", "List configured providers and models (including NVIDIA Nemotron)")
         cmds.setdefault("/multi-agent", "Inspect or coordinate specialized multi-agent roles")
         cmds.setdefault("/agent", "Run autonomous coding agent task")
+        cmds.setdefault("/tui", "Launch full-screen coding TUI (Claude Code / Antigravity style)")
+        cmds.setdefault("/theme", "Switch TUI theme (claude|antigravity|midnight)")
     except Exception:
         pass
     return cmds

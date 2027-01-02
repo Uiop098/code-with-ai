@@ -12,4 +12,13 @@ fi
 
 ln -sf "$(pwd)/code_with_ai.py" "$BIN_DIR/cwai"
 
-echo "Done! You can now run 'cwai' from any folder to start Code With AI."
+echo "Done! Installed 'cwai' to $BIN_DIR/cwai."
+case ":$PATH:" in
+    *":$BIN_DIR:"*)
+        echo "You can now run 'cwai' (or 'cwai --tui') from any folder."
+        ;;
+    *)
+        echo "Note: $BIN_DIR is not in your current shell's PATH yet."
+        echo "Run: export PATH=\"$BIN_DIR:\$PATH\"  (or open a new terminal / run: source ~/.profile)"
+        ;;
+esac
